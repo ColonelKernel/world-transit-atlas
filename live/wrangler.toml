@@ -1,0 +1,13 @@
+# Cloudflare Worker config for the California live relay.
+#   cd live && npx wrangler deploy
+# Keys are secrets, never committed:
+#   npx wrangler secret put KEY_511        (511 SF Bay: Muni Metro + VTA light rail)
+#   npx wrangler secret put KEY_SWIFTLY    (LA Metro Rail)
+#   npx wrangler secret put KEY_MTS        (San Diego Trolley)
+name = "transit-atlas-live"
+main = "relay.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+# Comma-separated origins allowed to read the relay. "*" allows any site.
+ALLOW_ORIGIN = "https://colonelkernel.github.io"

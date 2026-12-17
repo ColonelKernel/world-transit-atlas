@@ -9,6 +9,12 @@ WORLD = json.load(open(os.path.join(_DAT,"world_rings.json"),encoding="utf-8"))
 world_js = json.dumps(WORLD, separators=(",", ":"))
 import glob as _glob
 
+# The California live layer polls a relay (live/relay.js) that holds the agency
+# API keys. Its address is configuration, not code: set "relay_url" in
+# data/live.json and rebuild. Left empty, the page ships without a Live button.
+LIVE = json.load(open(os.path.join(_DAT,"live.json"),encoding="utf-8"))
+live_js = json.dumps(LIVE.get("relay_url") or "")
+
 # ---------------------------------------------------------------------------
 # Raw OSM ways carry a vertex every few metres, which is far finer than this
 # map can ever draw. data/networks/*.json stays full-fidelity; the geometry is
@@ -138,6 +144,27 @@ button{font-family:inherit;cursor:pointer}
   font-family:"IBM Plex Mono",monospace;font-size:12px;letter-spacing:.04em;display:flex;align-items:center;gap:7px}
 .taxi:hover{border-color:var(--now)}
 .taxi.on{background:var(--now);color:#1a1206;border-color:var(--now)}
+.taxi[hidden]{display:none}
+.taxi .ldot{width:8px;height:8px;border-radius:50%;background:#ef5b7a;box-shadow:0 0 0 0 rgba(239,91,122,.6)}
+.taxi.on .ldot{background:#1a1206;animation:lpulse 1.6s infinite}
+@keyframes lpulse{0%{box-shadow:0 0 0 0 rgba(26,18,6,.55)}100%{box-shadow:0 0 0 9px rgba(26,18,6,0)}}
+.livep{background:var(--bg2);border:1px solid var(--border);border-radius:10px;padding:10px 11px 9px;width:268px;max-width:calc(100vw - 40px);
+  font-size:12px;color:var(--ink2);box-shadow:var(--shadow)}
+.livep[hidden]{display:none}
+.livep .ttl{font-family:"IBM Plex Mono",monospace;font-size:10px;letter-spacing:.09em;text-transform:uppercase;color:var(--ink3);
+  display:flex;justify-content:space-between;align-items:center;margin-bottom:5px}
+.livep .ttl button{background:none;border:0;color:var(--ink3);font-size:16px;line-height:1;padding:0 2px}
+.livep .ttl button:hover{color:var(--ink)}
+.livep .lrow{display:flex;align-items:center;gap:8px;width:100%;background:none;border:0;border-radius:6px;padding:5px 5px;color:var(--ink);
+  font-size:12.5px;text-align:left}
+.livep .lrow:hover{background:var(--bg3)}
+.livep .lrow i{width:8px;height:8px;border-radius:50%;flex-shrink:0;background:var(--ink3)}
+.livep .lrow.ok i{background:#33b7a3}
+.livep .lrow.off i{background:none;border:1px solid var(--ink3)}
+.livep .lrow .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.livep .lrow .st{font-family:"IBM Plex Mono",monospace;font-size:10.5px;color:var(--ink2);white-space:nowrap}
+.livep .lrow.ok .st{color:var(--ink)}
+.livep .foot{font-family:"IBM Plex Mono",monospace;font-size:10px;color:var(--ink3);margin-top:6px;line-height:1.5}
 .zoomctl{position:absolute;right:20px;bottom:150px;z-index:8;display:flex;flex-direction:column;gap:6px;align-items:center}
 .zoomctl .zlab{font-family:"IBM Plex Mono",monospace;font-size:9.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink3);margin-bottom:1px}
 .zoomctl button{width:44px;height:44px;border-radius:11px;background:var(--bg2);border:1px solid var(--border2);color:var(--ink);
@@ -243,6 +270,7 @@ button{font-family:inherit;cursor:pointer}
       <button data-lens="own" aria-pressed="false">Ownership</button>
     </div>
     <div class="legend" id="legend"></div>
+    <div class="livep" id="livePanel" hidden></div>
   </div>
 
   <div class="now" id="now">
@@ -268,6 +296,7 @@ button{font-family:inherit;cursor:pointer}
     <div class="transport">
       <button class="tbtn" id="play" aria-label="Play"><svg id="playIcon" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></button>
       <button class="taxi" id="taxi" aria-pressed="false" title="Auto-tour playable cities">🚕 Taxi</button>
+      <button class="taxi" id="live" aria-pressed="false" hidden title="Live trains on California's rail systems"><span class="ldot"></span>Live</button>
     </div>
     <div class="dialwrap">
       <div class="dialtop">
@@ -308,6 +337,7 @@ button{font-family:inherit;cursor:pointer}
 const D=__DATA__;
 const WORLD=__WORLD__;
 const NETWORKS=__NETWORKS__;
+const LIVE_RELAY=__LIVE_RELAY__;
 const SYS=D.systems, MON0=2002*12;
 const RC={"Asia":"#ef5b7a","Europe":"#5b8def","North America":"#33b7a3","South America":"#ec8a3f",
   "Middle East & Central Asia":"#c98bdb","Oceania":"#3fc4e6","Africa":"#a7c94f"};
@@ -479,6 +509,7 @@ function draw(){
   if(view.z>3){ ctx.font='600 10.5px "IBM Plex Mono",monospace';ctx.textAlign="left";ctx.textBaseline="middle";
     order.forEach(s=>{ if(s._x>-30&&s._x<W+30&&s._y>60&&s._y<H-120){ ctx.fillStyle=s===selS?"#ffc24d":"rgba(228,236,247,.66)";
       ctx.fillText(s.city, s._x+s._r+4, s._y); } }); }
+  drawLive();
   if(hoverStation){ const st=hoverStation.st, X=SX(BX(st.lon)), Y=SY(BY(st.lat));
     ctx.beginPath();ctx.arc(X,Y,6.5,0,7);ctx.strokeStyle="#ffc24d";ctx.lineWidth=2;ctx.stroke();
     ctx.beginPath();ctx.arc(X,Y,2.2,0,7);ctx.fillStyle="#fff";ctx.fill(); }
@@ -662,6 +693,8 @@ cv.addEventListener("mousedown",e=>{ const [x,y]=relPos(e); drag={x,y,px:view.px
 window.addEventListener("mousemove",e=>{ const [x,y]=relPos(e);
   if(drag){ const dx=x-drag.x,dy=y-drag.y; if(Math.abs(dx)+Math.abs(dy)>3)drag.moved=true;
     if(drag.moved){ if(view.z>1){view.px=drag.px+dx;view.py=drag.py+dy;clampPan();cv.style.cursor="grabbing";} showTip(null);hoverS=null;hideStationCard(); return; } }
+  const lv=pickVehicle(x,y);
+  if(lv){ hideStationCard(); hoverS=null; liveTip(lv); cv.style.cursor="default"; return; }
   const stn=pickStation(x,y);
   if(stn){ hoverStation=stn; hoverS=null; showTip(null); showStationCard(stn,x,y); cv.style.cursor="pointer"; }
   else { hideStationCard(); hoverS=pick(x,y); showTip(hoverS); cv.style.cursor=hoverS?"pointer":(view.z>1?"grab":"default"); } });
@@ -741,6 +774,95 @@ window.addEventListener("mousemove",e=>{ if(!nv.net||$("netview").hidden)return;
 window.addEventListener("mouseup",()=>{ nv.drag=null; });
 document.addEventListener("keydown",e=>{ if(e.key==="Escape"&&!$("netview").hidden)nvClose(); });
 
+/* ---- California live layer: trains on the six California systems, polled from the relay in live/ ---- */
+const LIVE_SLUGS=["san-francisco-bart","san-francisco-muni","san-jose","los-angeles","san-diego","sacramento"];
+const LIVE_MS=15000;
+const live={url:null,on:false,data:null,veh:{},timer:null,failed:false,meta:$("dMeta").textContent,sys:{}};
+LIVE_SLUGS.forEach(sl=>{ const s=SYS.find(x=>x.slug===sl); if(s)live.sys[sl]=s; });
+(function(){ let u=LIVE_RELAY||""; try{ const q=new URLSearchParams(location.search).get("relay"); if(q)u=q; }catch(e){}
+  // https only, except a relay running on this machine during development
+  if(/^https:\/\/[^\/]+\/|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(u)){ live.url=u; $("live").hidden=false; } })();
+/* nearest point on a system's drawn rail geometry, and how far away it is in metres */
+function liveSnap(slug,lon,lat){ const net=NETWORKS[slug]; if(!net)return null; const k=Math.cos(lat*Math.PI/180); let bd=1e9,ox=0,oy=0,col=null;
+  for(const ln of net.lines) for(const p of ln.paths) for(let i=0;i<p.length-1;i++){
+    const ax=(p[i][0]-lon)*k, ay=p[i][1]-lat, dx=(p[i+1][0]-p[i][0])*k, dy=p[i+1][1]-p[i][1], den=dx*dx+dy*dy;
+    let t=den?-(ax*dx+ay*dy)/den:0; t=t<0?0:t>1?1:t; const ex=ax+t*dx, ey=ay+t*dy, d=ex*ex+ey*ey;
+    if(d<bd){bd=d;ox=ex;oy=ey;col=ln.color;} }
+  return bd>1e8?null:{lon:lon+ox/k,lat:lat+oy,m:Math.sqrt(bd)*111000,col}; }
+function liveColor(slug,v,snap){ if(typeof v.color==="string"&&/^#[0-9a-f]{6}$/i.test(v.color))return v.color;
+  const net=NETWORKS[slug], r=String(v.route||"").toLowerCase();
+  if(net&&r){ const ln=net.lines.find(l=>{const n=String(l.route||"").toLowerCase(); return n&&(n===r||n.split(/[^a-z0-9]+/).includes(r));}); if(ln&&ln.color)return ln.color; }
+  return (snap&&snap.col)||"#ffc24d"; }
+function liveApply(j){ if(!j||typeof j!=="object"||!j.systems)throw new Error("bad relay response");
+  live.data=j; live.failed=false; const next={}, now=performance.now();
+  for(const slug of LIVE_SLUGS){ const sys=j.systems[slug]; if(!sys||!Array.isArray(sys.vehicles))continue; let n=0;
+    const est=sys.positions==="estimated";
+    for(const v of sys.vehicles){ if(!v||typeof v.lat!=="number"||typeof v.lon!=="number")continue;
+      const sn=liveSnap(slug,v.lon,v.lat);
+      // An agency's feed can carry its buses too: a reported vehicle counts only if it is on the rail geometry.
+      // An estimate sits between two stations by construction, so it is pulled onto the track when one is near.
+      if(!est&&(!sn||sn.m>250))continue;
+      const on=sn&&sn.m<(est?900:250), lon=on?sn.lon:v.lon, lat=on?sn.lat:v.lat;
+      const key=slug+"|"+v.id, old=live.veh[key];
+      const far=old&&(Math.abs(old.lon-lon)+Math.abs(old.lat-lat)>0.06);          // a reused id, not a train that teleported
+      next[key]={slug,v,est,col:liveColor(slug,v,sn),lon0:old&&!far?old.lon:lon,lat0:old&&!far?old.lat:lat,lon1:lon,lat1:lat,
+        lon:old&&!far?old.lon:lon,lat:old&&!far?old.lat:lat,t0:now}; n++; }
+    sys._n=n; }
+  live.veh=next; liveRender(); }
+function livePoll(){ if(!live.on||document.hidden)return;
+  fetch(live.url,{cache:"no-store"}).then(r=>{ if(!r.ok)throw new Error("HTTP "+r.status); return r.json(); })
+    .then(j=>{ if(live.on)liveApply(j); }).catch(()=>{ live.failed=true; if(live.on)liveRender(); }); }
+function liveName(s){ const n=s.system||s.city; return s.slug==="los-angeles"&&!/^LA /.test(n)?"LA "+n:n; }
+function liveStatus(sys){ if(!sys)return ["","no data"];
+  if(sys.status==="ok"){ const n=sys._n||0; return ["ok",n+(n===1?" train":" trains")+(sys.positions==="estimated"?" · estimated":"")]; }
+  if(sys.status==="needs_key")return ["","needs API key"];
+  if(sys.status==="unavailable")return ["off","no public feed"];
+  return ["","feed unavailable"]; }
+function liveRender(){ const el=$("livePanel"); el.textContent="";
+  const mk=(tag,cls,txt)=>{ const e=document.createElement(tag); if(cls)e.className=cls; if(txt!=null)e.textContent=txt; return e; };
+  const ttl=mk("div","ttl"); ttl.appendChild(mk("span",null,"Live · California")); const x=mk("button",null,"×"); x.setAttribute("aria-label","Leave live mode"); x.onclick=()=>liveSet(false); ttl.appendChild(x); el.appendChild(ttl);
+  let total=0, anyEst=false;
+  for(const slug of LIVE_SLUGS){ const s=live.sys[slug]; if(!s)continue; const sys=live.data&&live.data.systems[slug]; const [cls,txt]=liveStatus(sys);
+    if(sys&&sys.status==="ok"){ total+=sys._n||0; if(sys.positions==="estimated")anyEst=true; }
+    const row=mk("button","lrow "+cls); row.appendChild(mk("i")); row.appendChild(mk("span","nm",liveName(s))); row.appendChild(mk("span","st",live.data?txt:"…"));
+    row.title=(sys&&(sys.note||sys.source))||""; row.onclick=()=>flyToNetwork(slug); el.appendChild(row); }
+  const t=new Date(); const hh=n=>String(n).padStart(2,"0");
+  const foot=mk("div","foot", live.failed ? "Relay unreachable — retrying every "+(LIVE_MS/1000)+" s."
+    : !live.data ? "Contacting the relay…"
+    : "Updated "+hh(t.getHours())+":"+hh(t.getMinutes())+":"+hh(t.getSeconds())+" · refreshes every "+(LIVE_MS/1000)+" s."+(anyEst?" Estimated = placed from arrival predictions, not GPS.":""));
+  el.appendChild(foot);
+  $("dMeta").textContent=live.data?("LIVE · "+total+(total===1?" train":" trains")+" in California"):"LIVE · connecting…"; }
+function liveFit(){ let lo1=1e9,lo2=-1e9,la1=1e9,la2=-1e9;
+  for(const slug of LIVE_SLUGS){ const s=live.sys[slug]; if(!s)continue; lo1=Math.min(lo1,s.lon-s._netR);lo2=Math.max(lo2,s.lon+s._netR);la1=Math.min(la1,s.lat-s._netR);la2=Math.max(la2,s.lat+s._netR); }
+  if(lo1>lo2)return; const availW=W-80, availH=H-86-132;
+  const tz=Math.max(1,Math.min(600,0.9*Math.min(availW/((lo2-lo1)*PROJ.sc),availH/((la2-la1)*PROJ.sc))));
+  tweenView(tz, W/2-BX((lo1+lo2)/2)*tz, (86+H-132)/2-BY((la1+la2)/2)*tz, 900); }
+function liveSet(on){ if(!live.url)return; live.on=on; $("live").classList.toggle("on",on); $("live").setAttribute("aria-pressed",on); $("livePanel").hidden=!on;
+  if(live.timer){clearInterval(live.timer);live.timer=null;}
+  if(on){ playing=false; setPlay(); taxi=false; $("taxi").classList.remove("on"); $("taxi").setAttribute("aria-pressed","false");
+    liveRender(); liveFit(); livePoll(); live.timer=setInterval(livePoll,LIVE_MS); }
+  else { live.veh={}; $("dMeta").textContent=live.meta; $("tip").style.display="none"; } }
+$("live").onclick=()=>liveSet(!live.on);
+document.addEventListener("visibilitychange",()=>{ if(live.on&&!document.hidden)livePoll(); });
+function drawLive(){ if(!live.on)return; const now=performance.now();
+  for(const key in live.veh){ const o=live.veh[key], s=live.sys[o.slug]; const k=Math.min(1,(now-o.t0)/LIVE_MS);
+    o.lon=o.lon0+(o.lon1-o.lon0)*k; o.lat=o.lat0+(o.lat1-o.lat0)*k;
+    const X=SX(BX(o.lon)), Y=SY(BY(o.lat)); o._x=X; o._y=Y; if(X<-12||X>W+12||Y<-12||Y>H+12)continue;
+    const r=Math.max(2.4,Math.min(5.2,s._netR*2*PROJ.sc*view.z*0.014));
+    if(r>4.2&&typeof o.v.hdg==="number"&&!o.v.stopped){ const a=(o.v.hdg-90)*Math.PI/180, c=Math.cos(a), n=Math.sin(a);   // a nose, pointing where it is headed
+      ctx.beginPath(); ctx.moveTo(X+c*(r+5.5),Y+n*(r+5.5)); ctx.lineTo(X-n*r*0.85+c*r*0.4,Y+c*r*0.85+n*r*0.4); ctx.lineTo(X+n*r*0.85+c*r*0.4,Y-c*r*0.85+n*r*0.4); ctx.closePath();
+      ctx.fillStyle="#fff"; ctx.fill(); }
+    ctx.beginPath(); ctx.arc(X,Y,r+1.7,0,7); ctx.fillStyle="rgba(7,9,16,.92)"; ctx.fill();
+    ctx.beginPath(); ctx.arc(X,Y,r,0,7); ctx.fillStyle=o.col; ctx.fill();
+    ctx.lineWidth=1.3; ctx.strokeStyle="#fff"; if(o.est)ctx.setLineDash([2.2,2.2]); ctx.stroke(); ctx.setLineDash([]); } }
+function pickVehicle(mx,my){ if(!live.on)return null; let best=null,bd=11*11;
+  for(const key in live.veh){ const o=live.veh[key]; if(o._x==null)continue; const dx=o._x-mx,dy=o._y-my,d=dx*dx+dy*dy; if(d<bd){bd=d;best=o;} } return best; }
+function liveTip(o){ const tip=$("tip"), v=o.v, s=live.sys[o.slug]; const parts=[liveName(s)+(v.route?" · "+v.route:"")];
+  if(v.dest)parts.push("to "+v.dest);
+  if(v.stopped&&v.next)parts.push("at "+v.next); else if(v.next)parts.push("next "+v.next+(typeof v.eta==="number"?" in "+Math.max(1,Math.round(v.eta/60))+" min":""));
+  if(o.est)parts.push("estimated");
+  tip.textContent=parts.join(" · "); tip.style.display="block"; tip.style.left=o._x+"px"; tip.style.top=o._y+"px"; }
+
 /* intro / start */
 $("enter").onclick=()=>{ initAudio(); AC&&AC.resume(); $("intro").style.display="none";
   if(cur>=293)cur=0; playing=true; setPlay(); };   // the world starts singing + scrubbing on entry
@@ -748,5 +870,5 @@ window.addEventListener("resize",()=>{ resize(); if(!$("netview").hidden)nvResiz
 resize(); setYear(); renderLegend(); last=performance.now(); requestAnimationFrame(loop);
 </script>
 """
-open(os.path.join(_ROOT,"index.html"), "w", encoding="utf-8").write(HTML.replace("__DATA__", data_js).replace("__WORLD__", world_js).replace("__NETWORKS__", networks_js))
+open(os.path.join(_ROOT,"index.html"), "w", encoding="utf-8").write(HTML.replace("__DATA__", data_js).replace("__WORLD__", world_js).replace("__NETWORKS__", networks_js).replace("__LIVE_RELAY__", live_js))
 print("wrote index.html from", len(NETWORKS), "networks")

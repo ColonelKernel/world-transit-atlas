@@ -60,6 +60,21 @@ jobs:
             exit 1
           fi
 
+  live:
+    name: Live relay
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Relay tests
+        # Feed decoding, BART position estimates, key handling and caching,
+        # all against synthetic feeds: no network, no keys.
+        run: node --test live/relay.test.mjs
+
   model:
     name: Ridership model
     runs-on: ubuntu-latest

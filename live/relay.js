@@ -1,4 +1,4 @@
-// California live relay.
+// Live relay: California and London.
 //
 // The map is a static page; most agency real-time feeds need an API key and
 // none of them send CORS headers a browser will accept. This relay sits in
@@ -10,6 +10,7 @@
 // It has no dependencies: GTFS-Realtime is decoded by the ~60 lines below.
 
 import { BART } from "./bart_static.js";
+import { LONDON } from "./london_static.js";
 
 // ---------------------------------------------------------------------------
 // Sources. `slug` is the system's slug in data/networks/.
@@ -54,6 +55,13 @@ export const SOURCES = [
   {
     slug: "sacramento", kind: "none",
     note: "SacRT publishes real-time positions for buses only, not light rail.",
+  },
+  {
+    // Keyless. KEY_TFL is optional and only raises TfL's rate limit.
+    slug: "london", kind: "tfl", ttl: 30,
+    url: (k) => "https://api.tfl.gov.uk/Mode/tube/Arrivals?count=-1" + (k ? `&app_key=${encodeURIComponent(k)}` : ""),
+    optionalKey: "KEY_TFL",
+    source: "TfL Unified API arrival predictions (Tube)",
   },
 ];
 
@@ -248,6 +256,108 @@ export function estimateBart(feed, now, stat = BART) {
 }
 
 // ---------------------------------------------------------------------------
+// London. TfL also publishes predictions rather than positions, but in a
+// different shape: one row per (train, station it will call at), plus a free
+// text "currentLocation" such as "Between Baker Street and Bond Street".
+// A train is placed between the station that text (or the line's layout) says
+// it left and the station it is next due at. Hop times are not looked up
+// anywhere: they are the median gaps between consecutive calls in this same
+// feed.
+// ---------------------------------------------------------------------------
+const norm = (name) => String(name || "").toLowerCase().replace(/&/g, " and ").replace(/['’.]/g, "")
+  .replace(/\b(underground|rail|station|platform\s*\d*)\b/g, " ").replace(/[^a-z0-9]+/g, " ")
+  .replace(/\bterminals\b/g, "terminal").replace(/\band\b/g, " ").replace(/ +/g, " ").trim();
+
+let londonIndex = null;
+function indexLondon(stat) {
+  if (londonIndex && londonIndex.stat === stat) return londonIndex;
+  const lines = {};
+  for (const [id, line] of Object.entries(stat.lines)) {
+    const adj = {}, byName = {};
+    for (const route of line.routes) {
+      route.forEach((stop, i) => {
+        (adj[stop] ||= new Set());
+        if (i) { adj[stop].add(route[i - 1]); adj[route[i - 1]].add(stop); }
+        if (stat.stops[stop]) byName[norm(stat.stops[stop][2])] = stop;
+      });
+    }
+    lines[id] = { name: line.name, adj, byName };
+  }
+  return (londonIndex = { stat, lines });
+}
+// "Baker Street" -> its stop id on this line; tolerant of TfL's abbreviations.
+function stopByName(line, text) {
+  const n = norm(text);
+  if (!n) return null;
+  if (line.byName[n]) return line.byName[n];
+  for (const k in line.byName) if (k.startsWith(n) || n.startsWith(k)) return line.byName[k];
+  return null;
+}
+
+export function estimateLondon(predictions, now, stat = LONDON) {
+  const ix = indexLondon(stat), trains = new Map(), gaps = new Map();
+  for (const p of predictions) {
+    if (!p || !p.lineId || !p.vehicleId || !ix.lines[p.lineId] || !stat.stops[p.naptanId]) continue;
+    const t = Date.parse(p.expectedArrival) / 1000;
+    if (!Number.isFinite(t)) continue;
+    const key = p.lineId + "/" + p.vehicleId;
+    if (!trains.has(key)) trains.set(key, []);
+    trains.get(key).push({ ...p, t });
+  }
+  for (const calls of trains.values()) {
+    calls.sort((a, b) => a.t - b.t);
+    for (let i = 1; i < calls.length; i++) {
+      const k = calls[i].lineId + "/" + calls[i - 1].naptanId + ">" + calls[i].naptanId, d = calls[i].t - calls[i - 1].t;
+      if (d > 20 && d < 900) { if (!gaps.has(k)) gaps.set(k, []); gaps.get(k).push(d); }
+    }
+  }
+  const hop = (line, a, b) => { const g = gaps.get(line + "/" + a + ">" + b); if (!g) return 120; g.sort((x, y) => x - y); return g[g.length >> 1]; };
+
+  const out = [];
+  for (const [key, calls] of trains) {
+    const first = calls[0], line = ix.lines[first.lineId], nextId = first.naptanId, next = stat.stops[nextId];
+    const where = String(first.currentLocation || "");
+    if (/siding|depot/i.test(where)) continue;                 // stabled, not in service
+    const left = first.t - now;
+    if (left < -600) continue;                                  // stale
+    const base = { id: key, route: line.name, next: next[2] };
+    const dest = String(first.destinationName || first.towards || "").replace(/ Underground Station$/, "");
+    if (dest && !/check front/i.test(dest)) base.dest = dest;
+    const following = calls.find((c) => c.naptanId !== nextId);
+    const atStop = (id) => { const s = stat.stops[id], o = { ...base, lat: s[0], lon: s[1], stopped: true };
+      if (id !== nextId) o.hdg = bearing(s, next); else if (following) o.hdg = bearing(s, stat.stops[following.naptanId]);
+      out.push(o); };
+
+    let m, prevId = null, frac = null;
+    if ((m = where.match(/^at (.+)$/i))) {
+      const id = /^platform/i.test(m[1]) ? nextId : stopByName(line, m[1]);
+      if (id) { atStop(id); continue; }
+    } else if ((m = where.match(/^between (.+?) and (.+)$/i))) {
+      const a = stopByName(line, m[1]), b = stopByName(line, m[2]);
+      if (a && b === nextId) prevId = a;
+    } else if ((m = where.match(/^(?:left|leaving|departed|departing) (.+)$/i))) {
+      prevId = stopByName(line, m[1]);
+    } else if ((m = where.match(/^approaching (.+)$/i))) {
+      frac = 0.85;
+    }
+    if (left <= 0) { atStop(nextId); continue; }
+    if (!prevId || prevId === nextId) {
+      // The text did not name where it came from: use the line's layout, if
+      // only one neighbour is not ahead of the train.
+      const ahead = new Set(calls.map((c) => c.naptanId));
+      const cand = [...(line.adj[nextId] || [])].filter((id) => !ahead.has(id));
+      prevId = cand.length === 1 ? cand[0] : null;
+    }
+    if (!prevId || !stat.stops[prevId]) { if (left <= 45) atStop(nextId); continue; }
+    const prev = stat.stops[prevId], run = hop(first.lineId, prevId, nextId);
+    if (left > run + 240) continue;                             // more than one hop away: not really running yet
+    const f = frac != null ? frac : Math.max(0, Math.min(1, 1 - left / run));
+    out.push({ ...base, lat: r5(prev[0] + (next[0] - prev[0]) * f), lon: r5(prev[1] + (next[1] - prev[1]) * f), eta: Math.round(left), hdg: bearing(prev, next) });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
 // Fetching, with a cache per source so one page poll never becomes one
 // upstream request. 511's default allowance is 60 requests an hour per key,
 // which is why its two sources refresh every 130 seconds.
@@ -276,16 +386,21 @@ async function cached(name, ttl, produce) {
 
 async function readSource(src, env, fetchImpl) {
   if (src.kind === "none") return { status: "unavailable", note: src.note, vehicles: [] };
-  const key = src.key ? env[src.key] : "";
+  const key = (src.key ? env[src.key] : src.optionalKey ? env[src.optionalKey] : "") || "";
   if (src.key && !key) return { status: "needs_key", key: src.key, source: src.source, vehicles: [] };
   try {
     const res = await fetchImpl(src.url(key), {
-      headers: { Accept: "application/x-protobuf, application/octet-stream, */*", ...(src.headers ? src.headers(key) : {}) },
+      headers: { Accept: src.kind === "tfl" ? "application/json" : "application/x-protobuf, application/octet-stream, */*", ...(src.headers ? src.headers(key) : {}) },
       signal: AbortSignal.timeout(12000),
     });
     if (!res.ok) return { status: "error", note: `upstream answered HTTP ${res.status}`, source: src.source, vehicles: [] };
-    const feed = decodeFeed(new Uint8Array(await res.arrayBuffer()));
     const now = Math.floor(Date.now() / 1000);
+    if (src.kind === "tfl") {
+      const rows = await res.json();
+      if (!Array.isArray(rows)) throw new Error("unexpected TfL response");
+      return { status: "ok", positions: "estimated", source: src.source, updated: now, vehicles: estimateLondon(rows, now) };
+    }
+    const feed = decodeFeed(new Uint8Array(await res.arrayBuffer()));
     const vehicles = src.kind === "bart" ? estimateBart(feed, now) : reportedVehicles(feed, src.routes);
     return {
       status: "ok", positions: src.kind === "bart" ? "estimated" : "reported",

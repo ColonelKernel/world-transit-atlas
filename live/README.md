@@ -1,6 +1,6 @@
-# California live relay
+# Live relay (California and London)
 
-The **Live** button on the map shows trains on California's rail systems. The
+The **Live** button on the map shows trains in two regions, California and London. The
 page is static, the agencies' real-time feeds mostly need an API key, and none
 of them can be read from a browser directly — so a small relay sits in between.
 It holds the keys, reads each agency's GTFS-Realtime feed, and serves one JSON
@@ -16,15 +16,23 @@ document (`/live.json`) that the page polls every 15 seconds.
 | LA Metro Rail | Swiftly `lametro-rail` vehicle positions | `KEY_SWIFTLY` | reported |
 | San Diego Trolley | MTS OneBusAway vehicle positions | `KEY_MTS` | reported |
 | SacRT light rail | — | — | none |
+| London Underground | TfL Unified API arrival predictions | none (`KEY_TFL` optional) | **estimated** |
 
 - **BART is estimated.** BART publishes when each train will reach its next
   stops, not where it is. The relay matches a train to its scheduled trip,
   finds the station it just left, and places it along that hop by how much of
   the usual run time remains. The page draws these with a dashed ring and
   labels them "estimated".
+- **The Tube is estimated too.** TfL publishes, for each train, the stations
+  it will call at and a short text such as "Between Baker Street and Regent's
+  Park". The relay places the train between those two stations by how much of
+  the hop remains; hop times are the median gaps in the same feed. Trains in
+  sidings are left out. Only the eleven Tube lines are covered: the DLR,
+  Overground and Elizabeth line do not publish comparable per-train data.
+  `KEY_TFL` is optional and only raises TfL's rate limit.
 - **SacRT has no light-rail feed.** Its public real-time feed carries buses
   only (checked December 2026), so Sacramento is listed as "no public feed".
-- **Only BART has been tested against live data.** The four keyed sources are
+- **Only BART and the Tube have been tested against live data.** The four keyed sources are
   written from the agencies' documentation and tested with synthetic feeds;
   their endpoints, and the route filters that separate rail from bus
   (`routes` in `relay.js`), need checking once you have keys. As a second
@@ -79,13 +87,20 @@ python3 tools/tm_gen.py
 
 While `relay_url` is empty the page has no Live button at all.
 
-## Keeping BART current
+## Keeping BART and the Tube current
 
 `bart_static.js` is generated from BART's GTFS schedule (station positions,
 stop patterns, usual run times). Regenerate it when BART changes its timetable:
 
 ```bash
 python3 tools/build_live_static.py
+```
+
+`london_static.js` holds the Tube's stations and which are neighbours on each
+line, from TfL's API. Regenerate it when the Tube map changes:
+
+```bash
+python3 tools/build_live_london.py
 ```
 
 ## Tests
@@ -96,6 +111,8 @@ node --test live/relay.test.mjs
 
 ## Attribution
 
-Real-time data: BART; 511 SF Bay / MTC (SFMTA, VTA); LA Metro; San Diego MTS.
+Real-time data: BART; 511 SF Bay / MTC (SFMTA, VTA); LA Metro; San Diego MTS;
+Transport for London (Powered by TfL Open Data; contains OS data © Crown
+copyright and database rights).
 Each agency's developer licence applies to its feed — BART's asks that you not
 use its logo or system map and that you credit it.

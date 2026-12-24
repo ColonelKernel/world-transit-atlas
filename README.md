@@ -13,10 +13,15 @@ is served from your own domain, a live photo. Watch — and hear — March 2020 
 
 **Live:** <https://colonelkernel.github.io/world-transit-atlas/>
 
-**Live trains (California):** with a relay configured, a **Live** button shows trains moving on
-BART, Muni Metro, VTA, LA Metro Rail and the San Diego Trolley. BART positions are estimated from
-its arrival predictions; the others need agency API keys. Setup is in [`live/README.md`](live/README.md).
-Until a relay address is set in `data/live.json`, the button is absent and the page is unchanged.
+**Live trains (California and London):** with a relay configured, a **Live** button shows trains
+moving on BART and the London Underground (both estimated from arrival predictions, no key needed),
+and on Muni Metro, VTA, LA Metro Rail and the San Diego Trolley once you add agency API keys. Setup
+is in [`live/README.md`](live/README.md). Until a relay address is set in `data/live.json`, the
+button is absent.
+
+**Shareable links:** the view lives in the address. `#city=berlin&t=2020-03&lens=era` opens Berlin in
+March 2020 under the Era lens; `#live=london` opens live London. **Find a city** (top right) jumps
+to any of the 201 systems.
 
 **Standalone:** `index.html` is completely self-contained (all geometry, ridership series,
 and the world basemap are embedded; the only external request is Google Fonts). Open it in any
@@ -42,12 +47,15 @@ index.html              the map — standalone, all data embedded (open this)
 tools/tm_gen.py         regenerator: globs data/networks/*.json + data/*.json → rebuilds index.html
 tools/fetch_networks_osm.py   pulls/refreshes network geometry from OpenStreetMap (run locally)
 tools/build_live_static.py    rebuilds live/bart_static.js from BART's GTFS schedule
+tools/build_live_london.py    rebuilds live/london_static.js from TfL's API
+preview.png             the image shown when the page's link is shared
 live/                   the California live relay (Cloudflare Worker / Node) — see live/README.md
 transit_atlas.R         R access layer for every dataset (analysis)
 data/
   timemachine_data.json   the 201 systems: location, region, mode, ridership series, attributes
   world_rings.json        Natural Earth land outlines (basemap)
   live.json               address of the live relay (empty = no Live button)
+  site.json               where the page is published (used for link previews)
   networks/<slug>.json    per-city line + station geometry
   ridership/              what every ridership figure actually counts (see below)
     SCHEMA.md               the canonical schema + the measure_def enum

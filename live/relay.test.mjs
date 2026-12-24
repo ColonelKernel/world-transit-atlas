@@ -1,7 +1,8 @@
 // node --test live/
 import test from "node:test";
 import assert from "node:assert/strict";
-import relay, { decodeFeed, reportedVehicles, estimateBart, snapshot, _resetCache } from "./relay.js";
+import relay, { decodeFeed, reportedVehicles, estimateBart, estimateLondon, snapshot, _resetCache } from "./relay.js";
+import { LONDON } from "./london_static.js";
 import { BART } from "./bart_static.js";
 
 // --- a tiny protobuf writer, so the fixtures are built here rather than copied from an agency ---
@@ -76,6 +77,7 @@ test("relay: reports which systems need a key, never leaks one, and honours ALLO
   assert.equal(j.systems["los-angeles"].status, "needs_key");
   assert.equal(j.systems["san-diego"].status, "needs_key");
   assert.equal(j.systems["sacramento"].status, "unavailable");
+  assert.equal(j.systems["london"].status, "error");          // the fake upstream is not JSON
   assert.ok(seen.some((u) => u.includes("api_key=SECRET511")));
 
   const other = await relay.fetch(new Request("https://relay.test/live.json", { headers: { Origin: "https://evil.example" } }), env, null, fakeFetch);
@@ -88,5 +90,38 @@ test("relay: upstream is read once per TTL however often the page polls", async 
   let calls = 0;
   const fakeFetch = async () => { calls++; return new Response(feed(1, []), { status: 200 }); };
   await snapshot({}, fakeFetch); await snapshot({}, fakeFetch); await Promise.all([snapshot({}, fakeFetch), snapshot({}, fakeFetch)]);
-  assert.equal(calls, 1);   // BART is the only keyless source
+  assert.equal(calls, 2);   // BART and London are the keyless sources
+});
+
+// --- London ---
+const tube = (line, name) => { const id = Object.keys(LONDON.stops).find((k) => LONDON.stops[k][2] === name && LONDON.lines[line].routes.some((r) => r.includes(k))); assert.ok(id, name); return id; };
+const call = (line, vehicleId, stop, at, currentLocation, extra = {}) => ({ lineId: line, vehicleId, naptanId: stop, expectedArrival: new Date(at * 1000).toISOString(), currentLocation, ...extra });
+
+test("London: 'Between X and Y' places the train by the hop time seen in the same feed", () => {
+  const now = 1_800_000_000, a = tube("bakerloo", "Baker Street"), b = tube("bakerloo", "Regent's Park"), c = tube("bakerloo", "Oxford Circus");
+  const rows = [
+    call("bakerloo", "201", a, now + 300, "At Marylebone"), call("bakerloo", "201", b, now + 400, "At Marylebone"),   // a later train: Baker St -> Regent's Park takes 100 s
+    call("bakerloo", "202", b, now + 50, "Between Baker Street and Regent's Park", { destinationName: "Elephant & Castle Underground Station" }),
+    call("bakerloo", "202", c, now + 170, "Between Baker Street and Regent's Park"),
+  ];
+  const v = estimateLondon(rows, now).find((x) => x.id === "bakerloo/202");
+  const A = LONDON.stops[a], B = LONDON.stops[b];
+  assert.ok(Math.abs(v.lat - (A[0] + B[0]) / 2) < 1e-4 && Math.abs(v.lon - (A[1] + B[1]) / 2) < 1e-4);
+  assert.equal(v.route, "Bakerloo"); assert.equal(v.next, "Regent's Park"); assert.equal(v.dest, "Elephant & Castle"); assert.equal(v.eta, 50);
+});
+
+test("London: at a platform, stabled in sidings, and TfL's abbreviated station names", () => {
+  const now = 1_800_000_000, bank = tube("waterloo-city", "Bank"), vic = tube("victoria", "Victoria");
+  const t5 = tube("piccadilly", "Heathrow Terminal 5"), t23 = tube("piccadilly", "Heathrow Terminals 2 & 3");
+  const out = estimateLondon([
+    call("waterloo-city", "003", bank, now + 20, "At Platform"),
+    call("victoria", "204", vic, now + 30, "Victoria Siding"),
+    call("piccadilly", "001", t23, now + 60, "Between Heathrow Terminal 5 and Heathrow Terminal 2,3"),
+    call("nonsense", "9", bank, now + 20, "At Platform"),
+  ], now);
+  assert.deepEqual(out.map((v) => v.id).sort(), ["piccadilly/001", "waterloo-city/003"]);
+  const w = out.find((v) => v.id === "waterloo-city/003"), p = out.find((v) => v.id === "piccadilly/001");
+  assert.equal(w.stopped, true); assert.deepEqual([w.lat, w.lon], LONDON.stops[bank].slice(0, 2));
+  const A = LONDON.stops[t5], B = LONDON.stops[t23];   // no hop time in the feed: falls back to 120 s, so 60 s out is halfway
+  assert.ok(Math.abs(p.lat - (A[0] + B[0]) / 2) < 1e-4 && Math.abs(p.lon - (A[1] + B[1]) / 2) < 1e-4);
 });

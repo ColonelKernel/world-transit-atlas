@@ -1,4 +1,4 @@
-# Cloudflare Worker config for the California live relay.
+# Cloudflare Worker config for the live relay (California and London).
 #   cd live && npx wrangler deploy
 # Keys are secrets, never committed:
 #   npx wrangler secret put KEY_511        (511 SF Bay: Muni Metro + VTA light rail)

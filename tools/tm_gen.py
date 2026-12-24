@@ -15,6 +15,21 @@ import glob as _glob
 LIVE = json.load(open(os.path.join(_DAT,"live.json"),encoding="utf-8"))
 live_js = json.dumps(LIVE.get("relay_url") or "")
 
+# Where the page is published. Link previews need an absolute image address,
+# so it cannot be worked out from inside the page. Set "url" in data/site.json.
+SITE = json.load(open(os.path.join(_DAT,"site.json"),encoding="utf-8")).get("url","").rstrip("/")
+_DESC = "An interactive, sonified world map of 201 metro systems: scrub through two decades of ridership, fly into any city's real lines and stations, and watch live trains in California and London."
+import html as _html
+meta_html = "\n".join([
+    f'<meta name="description" content="{_html.escape(_DESC)}">',
+    '<meta property="og:type" content="website">',
+    '<meta property="og:title" content="Metro Time Machine — World Transit Network Atlas">',
+    f'<meta property="og:description" content="{_html.escape(_DESC)}">',
+    '<meta name="twitter:card" content="summary_large_image">',
+] + ([f'<meta property="og:url" content="{_html.escape(SITE)}/">',
+      f'<meta property="og:image" content="{_html.escape(SITE)}/preview.png">',
+      '<meta property="og:image:width" content="1200">', '<meta property="og:image:height" content="630">'] if SITE else []))
+
 # ---------------------------------------------------------------------------
 # Raw OSM ways carry a vertex every few metres, which is far finer than this
 # map can ever draw. data/networks/*.json stays full-fidelity; the geometry is
@@ -85,6 +100,7 @@ print(f"simplified line geometry: {_before:,} -> {_after:,} vertices "
 HTML = r"""<title>Metro Time Machine</title>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+__META__
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Public+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
@@ -164,6 +180,12 @@ button{font-family:inherit;cursor:pointer}
 .livep .lrow .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .livep .lrow .st{font-family:"IBM Plex Mono",monospace;font-size:10.5px;color:var(--ink2);white-space:nowrap}
 .livep .lrow.ok .st{color:var(--ink)}
+.livep .rseg{display:flex;gap:2px;background:var(--bg3);border-radius:7px;padding:2px;margin-bottom:6px}
+.livep .rseg button{flex:1;font-family:"IBM Plex Mono",monospace;font-size:11px;color:var(--ink2);background:none;border:0;border-radius:5px;padding:4px 6px}
+.livep .rseg button[aria-pressed="true"]{background:var(--bg2);color:var(--ink)}
+.find{width:214px;max-width:calc(100vw - 40px);background:var(--bg2);border:1px solid var(--border);border-radius:10px;color:var(--ink);
+  font-family:"IBM Plex Mono",monospace;font-size:12px;padding:7px 10px}
+.find::placeholder{color:var(--ink3)}
 .livep .foot{font-family:"IBM Plex Mono",monospace;font-size:10px;color:var(--ink3);margin-top:6px;line-height:1.5}
 .zoomctl{position:absolute;right:20px;bottom:150px;z-index:8;display:flex;flex-direction:column;gap:6px;align-items:center}
 .zoomctl .zlab{font-family:"IBM Plex Mono",monospace;font-size:9.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink3);margin-bottom:1px}
@@ -269,6 +291,8 @@ button{font-family:inherit;cursor:pointer}
       <button data-lens="auto" aria-pressed="false">Driverless</button>
       <button data-lens="own" aria-pressed="false">Ownership</button>
     </div>
+    <input class="find" id="find" type="search" list="findList" placeholder="Find a city…" aria-label="Find a city" autocomplete="off">
+    <datalist id="findList"></datalist>
     <div class="legend" id="legend"></div>
     <div class="livep" id="livePanel" hidden></div>
   </div>
@@ -597,19 +621,19 @@ function loop(t){
   requestAnimationFrame(loop);
 }
 function setPlay(){ $("playIcon").innerHTML=playing?'<path d="M6 5h4v14H6zM14 5h4v14h-4z"/>':'<path d="M8 5v14l11-7z"/>'; }
-$("play").onclick=()=>{ initAudio();AC&&AC.resume(); playing=!playing; if(playing&&cur>=293)cur=0; setPlay(); };
+$("play").onclick=()=>{ if(live.on)liveSet(false); initAudio();AC&&AC.resume(); playing=!playing; if(playing&&cur>=293)cur=0; setPlay(); if(!playing)syncHash(); };
 
 /* taxi */
 const playable=SYS.filter(s=>s.series);
 function taxiSet(){ // respect lens filter (e.g. driverless only) when one narrows the set
   if(lens==="auto")return playable.filter(s=>s.goa!=null); return playable; }
 function hopTaxi(){ const set=taxiSet(); const s=set[Math.floor(Math.abs(Math.sin(cur*12.9898)*43758.5)%set.length)]||playable[0]; select(s); }
-$("taxi").onclick=()=>{ initAudio();AC&&AC.resume(); taxi=!taxi; $("taxi").classList.toggle("on",taxi); $("taxi").setAttribute("aria-pressed",taxi);
+$("taxi").onclick=()=>{ if(live.on)liveSet(false); initAudio();AC&&AC.resume(); taxi=!taxi; $("taxi").classList.toggle("on",taxi); $("taxi").setAttribute("aria-pressed",taxi);
   if(taxi){ if(!playing){playing=true;setPlay();} taxiT=5; } };
 
 /* selection + now playing */
 function fmt(n){ if(n==null)return "—"; n=+n; return n>=1e9?(n/1e9).toFixed(2)+"B":n>=1e6?(n/1e6).toFixed(0)+"M":n>=1e3?(n/1e3).toFixed(0)+"K":n; }
-function select(s){ selS=s; initAudio(); AC&&AC.resume(); tune(s); renderNow(); }
+function select(s){ selS=s; initAudio(); AC&&AC.resume(); tune(s); renderNow(); syncHash(); }
 function renderNow(){ const s=selS; if(!s){$("now").classList.remove("on");return;} $("now").classList.add("on");
   $("now").scrollTop=0;
   $("nCol").style.background=RC[s.region]||"#888";
@@ -634,7 +658,7 @@ function renderNow(){ const s=selS; if(!s){$("now").classList.remove("on");retur
     ["Mode",s.mode],["Annual",fmt(s.annual)]];
   $("nStats").innerHTML=st.map(([k,v])=>`<div><div class="k">${k}</div><div class="v">${v}</div></div>`).join("");
 }
-$("nowClose").onclick=()=>{ selS=null;$("now").classList.remove("on"); if(voice){voice.osc.stop(AC.currentTime+0.05);voice=null;} };
+$("nowClose").onclick=()=>{ selS=null;$("now").classList.remove("on"); if(voice){voice.osc.stop(AC.currentTime+0.05);voice=null;} syncHash(); };
 function drawSpark(){ const s=selS; if(!s||!s.series)return; const c=$("nSpark"),x=c.getContext("2d");
   const w=c.clientWidth,h=c.clientHeight; if(c.width!==w*DPR){c.width=w*DPR;c.height=h*DPR;x.setTransform(DPR,0,0,DPR,0,0);}
   x.clearRect(0,0,w,h);
@@ -721,12 +745,13 @@ $("zout").onclick=()=>zoomAt(W/2,(86+H-132)/2,view.z/1.9);
 $("zreset").onclick=()=>{view={z:1,px:0,py:0};$("zreset").style.opacity=".4";};
 
 /* scrub */
-$("scrub").addEventListener("input",e=>{ cur=+e.target.value; setYear(); if(voice)updVoice(); });
+$("scrub").addEventListener("input",e=>{ const v=+e.target.value; if(live.on)liveSet(false); cur=v; setYear(); if(voice)updVoice(); });
+$("scrub").addEventListener("change",()=>syncHash());
 
 /* lens */
 document.querySelectorAll("#lensSeg button").forEach(b=>b.onclick=()=>{
   document.querySelectorAll("#lensSeg button").forEach(x=>x.setAttribute("aria-pressed",x===b?"true":"false"));
-  lens=b.dataset.lens; renderLegend(); draw();
+  lens=b.dataset.lens; renderLegend(); draw(); syncHash();
 });
 
 /* ---- inline network view (real line + station geometry) ---- */
@@ -774,10 +799,14 @@ window.addEventListener("mousemove",e=>{ if(!nv.net||$("netview").hidden)return;
 window.addEventListener("mouseup",()=>{ nv.drag=null; });
 document.addEventListener("keydown",e=>{ if(e.key==="Escape"&&!$("netview").hidden)nvClose(); });
 
-/* ---- California live layer: trains on the six California systems, polled from the relay in live/ ---- */
-const LIVE_SLUGS=["san-francisco-bart","san-francisco-muni","san-jose","los-angeles","san-diego","sacramento"];
+/* ---- live layer: trains on the map, polled from the relay in live/ ---- */
+const LIVE_REGIONS=[
+  {id:"california",name:"California",slugs:["san-francisco-bart","san-francisco-muni","san-jose","los-angeles","san-diego","sacramento"]},
+  {id:"london",name:"London",slugs:["london"]}];
+const LIVE_NAMES={"los-angeles":"LA Metro Rail","london":"Underground"};
+const LIVE_SLUGS=LIVE_REGIONS.flatMap(r=>r.slugs);
 const LIVE_MS=15000;
-const live={url:null,on:false,data:null,veh:{},timer:null,failed:false,meta:$("dMeta").textContent,sys:{}};
+const live={url:null,on:false,region:LIVE_REGIONS[0],data:null,veh:{},timer:null,failed:false,meta:$("dMeta").textContent,sys:{}};
 LIVE_SLUGS.forEach(sl=>{ const s=SYS.find(x=>x.slug===sl); if(s)live.sys[sl]=s; });
 (function(){ let u=LIVE_RELAY||""; try{ const q=new URLSearchParams(location.search).get("relay"); if(q)u=q; }catch(e){}
   // https only, except a relay running on this machine during development
@@ -789,9 +818,11 @@ function liveSnap(slug,lon,lat){ const net=NETWORKS[slug]; if(!net)return null; 
     let t=den?-(ax*dx+ay*dy)/den:0; t=t<0?0:t>1?1:t; const ex=ax+t*dx, ey=ay+t*dy, d=ex*ex+ey*ey;
     if(d<bd){bd=d;ox=ex;oy=ey;col=ln.color;} }
   return bd>1e8?null:{lon:lon+ox/k,lat:lat+oy,m:Math.sqrt(bd)*111000,col}; }
+/* a train takes the colour of the line it is drawn on, so the dot and the line always agree */
 function liveColor(slug,v,snap){ if(typeof v.color==="string"&&/^#[0-9a-f]{6}$/i.test(v.color))return v.color;
-  const net=NETWORKS[slug], r=String(v.route||"").toLowerCase();
-  if(net&&r){ const ln=net.lines.find(l=>{const n=String(l.route||"").toLowerCase(); return n&&(n===r||n.split(/[^a-z0-9]+/).includes(r));}); if(ln&&ln.color)return ln.color; }
+  const net=NETWORKS[slug], r=String(v.route||"").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)[0]||"";
+  if(net&&r){ const ln=net.lines.find(l=>String(l.route||"").toLowerCase().split(/[^a-z0-9]+/).some(t=>t===r||(r.length>=6&&t.length>=6&&t.slice(0,6)===r.slice(0,6))));
+    if(ln&&ln.color)return ln.color; }
   return (snap&&snap.col)||"#ffc24d"; }
 function liveApply(j){ if(!j||typeof j!=="object"||!j.systems)throw new Error("bad relay response");
   live.data=j; live.failed=false; const next={}, now=performance.now();
@@ -812,7 +843,7 @@ function liveApply(j){ if(!j||typeof j!=="object"||!j.systems)throw new Error("b
 function livePoll(){ if(!live.on||document.hidden)return;
   fetch(live.url,{cache:"no-store"}).then(r=>{ if(!r.ok)throw new Error("HTTP "+r.status); return r.json(); })
     .then(j=>{ if(live.on)liveApply(j); }).catch(()=>{ live.failed=true; if(live.on)liveRender(); }); }
-function liveName(s){ const n=s.system||s.city; return s.slug==="los-angeles"&&!/^LA /.test(n)?"LA "+n:n; }
+function liveName(s){ return LIVE_NAMES[s.slug]||s.system||s.city; }
 function liveStatus(sys){ if(!sys)return ["","no data"];
   if(sys.status==="ok"){ const n=sys._n||0; return ["ok",n+(n===1?" train":" trains")+(sys.positions==="estimated"?" · estimated":"")]; }
   if(sys.status==="needs_key")return ["","needs API key"];
@@ -820,9 +851,11 @@ function liveStatus(sys){ if(!sys)return ["","no data"];
   return ["","feed unavailable"]; }
 function liveRender(){ const el=$("livePanel"); el.textContent="";
   const mk=(tag,cls,txt)=>{ const e=document.createElement(tag); if(cls)e.className=cls; if(txt!=null)e.textContent=txt; return e; };
-  const ttl=mk("div","ttl"); ttl.appendChild(mk("span",null,"Live · California")); const x=mk("button",null,"×"); x.setAttribute("aria-label","Leave live mode"); x.onclick=()=>liveSet(false); ttl.appendChild(x); el.appendChild(ttl);
+  const ttl=mk("div","ttl"); ttl.appendChild(mk("span",null,"Live trains")); const x=mk("button",null,"×"); x.setAttribute("aria-label","Leave live mode"); x.onclick=()=>liveSet(false); ttl.appendChild(x); el.appendChild(ttl);
+  const seg=mk("div","rseg"); seg.setAttribute("role","group"); seg.setAttribute("aria-label","Region");
+  LIVE_REGIONS.forEach(r=>{ const b=mk("button",null,r.name); b.setAttribute("aria-pressed",r===live.region); b.onclick=()=>liveSet(true,r.id); seg.appendChild(b); }); el.appendChild(seg);
   let total=0, anyEst=false;
-  for(const slug of LIVE_SLUGS){ const s=live.sys[slug]; if(!s)continue; const sys=live.data&&live.data.systems[slug]; const [cls,txt]=liveStatus(sys);
+  for(const slug of live.region.slugs){ const s=live.sys[slug]; if(!s)continue; const sys=live.data&&live.data.systems[slug]; const [cls,txt]=liveStatus(sys);
     if(sys&&sys.status==="ok"){ total+=sys._n||0; if(sys.positions==="estimated")anyEst=true; }
     const row=mk("button","lrow "+cls); row.appendChild(mk("i")); row.appendChild(mk("span","nm",liveName(s))); row.appendChild(mk("span","st",live.data?txt:"…"));
     row.title=(sys&&(sys.note||sys.source))||""; row.onclick=()=>flyToNetwork(slug); el.appendChild(row); }
@@ -831,17 +864,20 @@ function liveRender(){ const el=$("livePanel"); el.textContent="";
     : !live.data ? "Contacting the relay…"
     : "Updated "+hh(t.getHours())+":"+hh(t.getMinutes())+":"+hh(t.getSeconds())+" · refreshes every "+(LIVE_MS/1000)+" s."+(anyEst?" Estimated = placed from arrival predictions, not GPS.":""));
   el.appendChild(foot);
-  $("dMeta").textContent=live.data?("LIVE · "+total+(total===1?" train":" trains")+" in California"):"LIVE · connecting…"; }
+  $("yLbl").textContent="Live"; $("mLbl").textContent="NOW";
+  $("dMeta").textContent=live.data?(total+(total===1?" train":" trains")+" in "+live.region.name):"connecting…"; }
 function liveFit(){ let lo1=1e9,lo2=-1e9,la1=1e9,la2=-1e9;
-  for(const slug of LIVE_SLUGS){ const s=live.sys[slug]; if(!s)continue; lo1=Math.min(lo1,s.lon-s._netR);lo2=Math.max(lo2,s.lon+s._netR);la1=Math.min(la1,s.lat-s._netR);la2=Math.max(la2,s.lat+s._netR); }
+  for(const slug of live.region.slugs){ const s=live.sys[slug]; if(!s)continue; lo1=Math.min(lo1,s.lon-s._netR);lo2=Math.max(lo2,s.lon+s._netR);la1=Math.min(la1,s.lat-s._netR);la2=Math.max(la2,s.lat+s._netR); }
   if(lo1>lo2)return; const availW=W-80, availH=H-86-132;
   const tz=Math.max(1,Math.min(600,0.9*Math.min(availW/((lo2-lo1)*PROJ.sc),availH/((la2-la1)*PROJ.sc))));
   tweenView(tz, W/2-BX((lo1+lo2)/2)*tz, (86+H-132)/2-BY((la1+la2)/2)*tz, 900); }
-function liveSet(on){ if(!live.url)return; live.on=on; $("live").classList.toggle("on",on); $("live").setAttribute("aria-pressed",on); $("livePanel").hidden=!on;
-  if(live.timer){clearInterval(live.timer);live.timer=null;}
+function liveSet(on,regionId){ if(!live.url)return; const was=live.on, r=LIVE_REGIONS.find(x=>x.id===regionId); if(r)live.region=r;
+  live.on=on; $("live").classList.toggle("on",on); $("live").setAttribute("aria-pressed",on); $("livePanel").hidden=!on;
   if(on){ playing=false; setPlay(); taxi=false; $("taxi").classList.remove("on"); $("taxi").setAttribute("aria-pressed","false");
-    liveRender(); liveFit(); livePoll(); live.timer=setInterval(livePoll,LIVE_MS); }
-  else { live.veh={}; $("dMeta").textContent=live.meta; $("tip").style.display="none"; } }
+    liveRender(); liveFit();
+    if(!was){ livePoll(); live.timer=setInterval(livePoll,LIVE_MS); } }
+  else { if(live.timer){clearInterval(live.timer);live.timer=null;} live.veh={}; $("dMeta").textContent=live.meta; $("tip").style.display="none"; setYear(); }
+  syncHash(); }
 $("live").onclick=()=>liveSet(!live.on);
 document.addEventListener("visibilitychange",()=>{ if(live.on&&!document.hidden)livePoll(); });
 function drawLive(){ if(!live.on)return; const now=performance.now();
@@ -863,12 +899,37 @@ function liveTip(o){ const tip=$("tip"), v=o.v, s=live.sys[o.slug]; const parts=
   if(o.est)parts.push("estimated");
   tip.textContent=parts.join(" · "); tip.style.display="block"; tip.style.left=o._x+"px"; tip.style.top=o._y+"px"; }
 
+/* ---- find a city ---- */
+(function(){ const seen={}; SYS.forEach(s=>{seen[s.city]=(seen[s.city]||0)+1;});
+  const list=$("findList"); SYS.forEach(s=>{ s._find=seen[s.city]>1?s.city+" ("+(s.operator||s.system||s.slug)+")":s.city;
+    const o=document.createElement("option"); o.value=s._find; list.appendChild(o); }); })();
+function findCity(q){ q=String(q||"").trim().toLowerCase(); if(!q)return null;
+  return SYS.find(s=>s._find.toLowerCase()===q)||SYS.find(s=>s.city.toLowerCase()===q)||SYS.find(s=>s.city.toLowerCase().startsWith(q))
+    ||SYS.find(s=>s._find.toLowerCase().includes(q)||String(s.system||"").toLowerCase().includes(q)||String(s.country||"").toLowerCase()===q); }
+function goCity(s){ doSelect(s); if(NETWORKS[s.slug]&&s._netR)flyToNetwork(s.slug); else { const tz=Math.max(view.z,6); tweenView(tz,W/2-s._bx*tz,(86+H-132)/2-s._by*tz,750); } }
+$("find").addEventListener("change",e=>{ const s=findCity(e.target.value); if(s){ if(live.on)liveSet(false); goCity(s); e.target.value=""; e.target.blur(); } });
+
+/* ---- shareable links: the view lives in the address, e.g. #city=berlin&t=2020-03&lens=era or #live=london ---- */
+function syncHash(){ const p=[];
+  if(live.on)p.push("live="+live.region.id);
+  else { if(selS)p.push("city="+selS.slug); const mi=MON0+Math.floor(cur); if(Math.floor(cur)>0)p.push("t="+Math.floor(mi/12)+"-"+String(mi%12+1).padStart(2,"0")); }
+  if(lens!=="region")p.push("lens="+lens);
+  try{ history.replaceState(null,"",location.pathname+location.search+(p.length?"#"+p.join("&"):"")); }catch(e){} }
+function applyHash(){ let h; try{ h=new URLSearchParams(location.hash.slice(1)); }catch(e){ return false; } let any=false;
+  const t=/^(\d{4})-(\d{2})$/.exec(h.get("t")||""); if(t){ const mi=(+t[1])*12+(+t[2]-1)-MON0; if(mi>=0&&mi<=293){ cur=mi; setYear(); any=true; } }
+  const lb=document.querySelector('#lensSeg button[data-lens="'+String(h.get("lens")||"").replace(/[^a-z]/g,"")+'"]'); if(lb){ lb.click(); any=true; }
+  const s=SYS.find(x=>x.slug===h.get("city")); if(s){ goCity(s); any=true; }
+  const lr=LIVE_REGIONS.find(r=>r.id===h.get("live")); if(lr&&live.url){ liveSet(true,lr.id); any=true; }
+  return any; }
+
 /* intro / start */
 $("enter").onclick=()=>{ initAudio(); AC&&AC.resume(); $("intro").style.display="none";
   if(cur>=293)cur=0; playing=true; setPlay(); };   // the world starts singing + scrubbing on entry
 window.addEventListener("resize",()=>{ resize(); if(!$("netview").hidden)nvResize(); });
 resize(); setYear(); renderLegend(); last=performance.now(); requestAnimationFrame(loop);
+if(applyHash())$("intro").style.display="none";    // a shared link opens straight onto its view
+window.addEventListener("hashchange",()=>{ if(applyHash())$("intro").style.display="none"; });
 </script>
 """
-open(os.path.join(_ROOT,"index.html"), "w", encoding="utf-8").write(HTML.replace("__DATA__", data_js).replace("__WORLD__", world_js).replace("__NETWORKS__", networks_js).replace("__LIVE_RELAY__", live_js))
+open(os.path.join(_ROOT,"index.html"), "w", encoding="utf-8").write(HTML.replace("__DATA__", data_js).replace("__WORLD__", world_js).replace("__NETWORKS__", networks_js).replace("__LIVE_RELAY__", live_js).replace("__META__", meta_html))
 print("wrote index.html from", len(NETWORKS), "networks")
